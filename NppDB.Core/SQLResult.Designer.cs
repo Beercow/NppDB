@@ -40,7 +40,7 @@
             this.lblAccount = new System.Windows.Forms.ToolStripLabel();
             this.toolStripSeparator4 = new System.Windows.Forms.ToolStripSeparator();
             this.lblConnect = new System.Windows.Forms.ToolStripLabel();
-            this.tclSqlResult = new System.Windows.Forms.TabControl();
+            this.tclSqlResult = new NppDB.Comm.ResultTabs();
             this.tabMsg = new System.Windows.Forms.TabPage();
             this.txtMsg = new System.Windows.Forms.RichTextBox();
             this.tabResult = new System.Windows.Forms.TabPage();

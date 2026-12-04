@@ -73,6 +73,8 @@
   <ItemGroup>
     <Compile Include="ConnectAttr.cs" />
     <Compile Include="IIconProvider.cs" />
+    <Compile Include="ResultChrome.cs" />
+    <Compile Include="PluginTheme.cs" />
     <Compile Include="NppDBCommandType.cs" />
     <Compile Include="INppDBCommandClient.cs" />
     <Compile Include="INppDBCommandHost.cs" />

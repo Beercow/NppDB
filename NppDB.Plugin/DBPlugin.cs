@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Drawing;
@@ -34,6 +34,7 @@ namespace NppDB
         public void setInfo(NppData notepadPlusData)
         {
             this.nppData = notepadPlusData;
+            RefreshTheme();
             this.InitPlugin();
         }
 
@@ -69,10 +70,13 @@ namespace NppDB
             return _ptrPluginName;
         }
 
-        public void beNotified(SCNotification nc)
+        public void beNotified(Sci_NotifyHeader nc)
         {
-            switch (nc.nmhdr.code)
+            switch (nc.code)
             {
+                case (uint)NppMsg.NPPN_DARKMODECHANGED:
+                    RefreshTheme();
+                    break;
                 case (uint)NppMsg.NPPN_TBMODIFICATION:
                     this._funcItems.RefreshItems();
                     this.SetToolBarIcons();
@@ -81,7 +85,7 @@ namespace NppDB
                     this.FinalizePlugin();
                     break;
                 case (uint)NppMsg.NPPN_FILECLOSED:
-                    this.CloseSQLResult((int)nc.nmhdr.idFrom);
+                    this.CloseSQLResult(nc.idFrom);
                     break;
                 case (uint)NppMsg.NPPN_BUFFERACTIVATED:
                     break;
@@ -103,8 +107,11 @@ namespace NppDB
 
             NppDB.Core.DBServerManager.Instance.NppCommandHost = this;
 
-            StringBuilder sbCfgPath = new StringBuilder(Win32.MAX_PATH);
-            Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETPLUGINSCONFIGDIR, Win32.MAX_PATH, sbCfgPath);
+            int length = Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETPLUGINSCONFIGDIR, 0, IntPtr.Zero).ToInt32();
+            if (length <= 0) throw new IOException("Notepad++ could not locate its plugin configuration directory.");
+            var sbCfgPath = new StringBuilder(checked(length + 1));
+            if (Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETPLUGINSCONFIGDIR, sbCfgPath.Capacity, sbCfgPath) == IntPtr.Zero)
+                throw new IOException("Notepad++ could not read its plugin configuration directory.");
             string plgDir = Path.Combine(sbCfgPath.ToString(), PluginName);
 
             if (!Directory.Exists(plgDir)) { try { Directory.CreateDirectory(plgDir); } catch (Exception ex) { System.Windows.Forms.MessageBox.Show("plugin dir : " + ex.Message); throw ex; } }
@@ -124,14 +131,37 @@ namespace NppDB
 
         }
 
+        private void RefreshTheme()
+        {
+            bool enabled = Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_ISDARKMODEENABLED, 0, 0) != IntPtr.Zero;
+            int[] palette = null;
+            if (enabled)
+            {
+                const int size = 12 * sizeof(int);
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    if (Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETDARKMODECOLORS, size, buffer) != IntPtr.Zero)
+                    {
+                        palette = new int[12];
+                        Marshal.Copy(buffer, palette, 0, palette.Length);
+                    }
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+            }
+            PluginTheme.SetPalette(enabled, palette);
+        }
+
         private void SetToolBarIcons()
         {
 
             toolbarIcons tbIcons = new toolbarIcons();
             tbIcons.hToolbarBmp = _imgMan.GetHbitmap();
+            tbIcons.hToolbarIcon = _imgMan.GetHicon();
+            tbIcons.hToolbarIconDarkMode = tbIcons.hToolbarIcon;
             IntPtr pTbIcons = Marshal.AllocHGlobal(Marshal.SizeOf(tbIcons));
             Marshal.StructureToPtr(tbIcons, pTbIcons, false);
-            Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_ADDTOOLBARICON, _funcItems.Items[_cmdFrmDBExplorerIdx]._cmdID, pTbIcons);
+            Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_ADDTOOLBARICON_FORDARKMODE, _funcItems.Items[_cmdFrmDBExplorerIdx]._cmdID, pTbIcons);
             Marshal.FreeHGlobal(pTbIcons);
 
         }
@@ -154,7 +184,7 @@ namespace NppDB
 
         private void Execute()
         {
-            int bufID = GetCurrentBufferID();
+            IntPtr bufID = GetCurrentBufferID();
             var result = SQLResultManager.Instance.GetSQLResult(bufID);
             if (result == null)
             {
@@ -182,7 +212,7 @@ namespace NppDB
 
         }
 
-        private void ExecuteSQL(int bufferID, string query)
+        private void ExecuteSQL(IntPtr bufferID, string query)
         {
             var result = SQLResultManager.Instance.GetSQLResult(bufferID);
             
@@ -202,8 +232,8 @@ namespace NppDB
                     //toogle menu item and toolbar button when docking dialog's close button click
                     (ref Message msg) =>
                     {
-                        SCNotification nc = (SCNotification)Marshal.PtrToStructure(msg.LParam, typeof(SCNotification));
-                        if (nc.nmhdr.code != (uint)DockMgrMsg.DMN_CLOSE) return;
+                        Sci_NotifyHeader nc = (Sci_NotifyHeader)Marshal.PtrToStructure(msg.LParam, typeof(Sci_NotifyHeader));
+                        if (nc.code != (uint)DockMgrMsg.DMN_CLOSE) return;
                         Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_SETMENUITEMCHECK, _funcItems.Items[_cmdFrmDBExplorerIdx]._cmdID, 0);
                     });
 
@@ -225,10 +255,10 @@ namespace NppDB
                 nppTbData.pszName = _funcItems.Items[_cmdFrmDBExplorerIdx]._itemName;
                 nppTbData.dlgID = _cmdFrmDBExplorerIdx;
                 //default docking
-                nppTbData.uMask = NppTbMsg.DWS_DF_CONT_RIGHT | NppTbMsg.DWS_ICONTAB | NppTbMsg.DWS_ICONBAR;
-                nppTbData.hIconTab = (uint)tbIcon.Handle;
+                nppTbData.uMask = NppTbMsg.DWS_USEOWNDARKMODE | NppTbMsg.DWS_DF_CONT_RIGHT | NppTbMsg.DWS_ICONTAB | NppTbMsg.DWS_ICONBAR;
+                nppTbData.hIconTab = tbIcon.Handle;
 
-                nppTbData.pszModuleName = PluginName;
+                nppTbData.pszModuleName = PluginName + ".dll";
                 IntPtr ptrNppTbData = Marshal.AllocHGlobal(Marshal.SizeOf(nppTbData));
                 Marshal.StructureToPtr(nppTbData, ptrNppTbData, false);
 
@@ -270,8 +300,8 @@ namespace NppDB
         internal void UpdateCurrentSQLResult()
         {
             if (SQLResultManager.Instance.Count == 0) return;//don't execute follow when loading 
-            int bufID = GetCurrentBufferID();
-            if (bufID == 0) return;
+            IntPtr bufID = GetCurrentBufferID();
+            if (bufID == IntPtr.Zero) return;
             var result = SQLResultManager.Instance.GetSQLResult(bufID);
             if (result == null)
             {
@@ -284,13 +314,13 @@ namespace NppDB
             SetResultPos(_currentCtr);   
         }
 
-        private Control AddSQLResult(int bufID, IDBConnect connect, ISQLExecutor sqlExecutor)
+        private Control AddSQLResult(IntPtr bufID, IDBConnect connect, ISQLExecutor sqlExecutor)
         {
             var ctr = SQLResultManager.Instance.CreateSQLResult(bufID, connect, sqlExecutor);
             ctr.Height = _defaultSQLResultHeight;
             ctr.Visible = false;//prevent Flicker
-            var ret = Win32.SetParent(ctr.Handle, nppData._nppHandle);
-            if (ret == null || ret == IntPtr.Zero) System.Windows.Forms.MessageBox.Show("setparent fail");
+            Win32.SetParent(ctr.Handle, nppData._nppHandle);
+            
 
             if(hSplitBar== null) hSplitBar = CreateSplitBar();
 
@@ -341,10 +371,10 @@ namespace NppDB
             bar.MouseUp += (s, e) =>
             {
                 if (!isDrag) return;
-                bar.BackColor = SystemColors.ButtonFace;
+                bar.BackColor = PluginTheme.PanelColor;
                 bar.BringToFront();
 
-                int key = _currentCtr.Handle.ToInt32();
+                IntPtr key = _currentCtr.Handle;
 
                 RECT recScin;
                 IntPtr hndScin = GetCurrentScintilla();
@@ -364,6 +394,7 @@ namespace NppDB
                 isDrag = false;
 
             };
+            PluginTheme.Register(bar);
             return bar;
         }
 
@@ -385,16 +416,16 @@ namespace NppDB
 
         private void CloseCurrentSQLResult()
         {
-            int bufID = GetCurrentBufferID();
+            IntPtr bufID = GetCurrentBufferID();
             CloseSQLResult(bufID);
         }
 
-        internal void CloseSQLResult(int BufferID)
+        internal void CloseSQLResult(IntPtr BufferID)
         {
             var result = SQLResultManager.Instance.GetSQLResult(BufferID);
             if (result == null) return;
             SQLResultManager.Instance.Remove(BufferID);
-            _preViewHeights.Remove(result.Handle.ToInt32());
+            _preViewHeights.Remove(result.Handle);
             if (_currentCtr == result) _currentCtr = null;
             hSplitBar.Visible = false;
             ResetViewPos(result);
@@ -406,13 +437,13 @@ namespace NppDB
             Win32.SendMessage(nppData._nppHandle, WM.Command, (uint)NppMenuCmd.IDM_FILE_NEW, 0);
         }
 
-        private Dictionary<int, int> _preViewHeights = new Dictionary<int, int>();
+        private Dictionary<IntPtr, int> _preViewHeights = new Dictionary<IntPtr, int>();
         private const int _defaultSQLResultHeight = 200;
         private void SetResultPos(Control control)
         {
             if (isDrag) return;
 
-            int key = control.Handle.ToInt32();
+            IntPtr key = control.Handle;
             int preViewH = _preViewHeights.ContainsKey(key) ? _preViewHeights[key] : -1;
             int sqlH = control.Height;
 
@@ -473,14 +504,14 @@ namespace NppDB
 
         }
 
-        private void ActivateBufferID(int bufferID)
+        private void ActivateBufferID(IntPtr bufferID)
         {
             Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_RELOADBUFFERID, bufferID, 0);
         }
 
-        private int GetCurrentBufferID()
+        private IntPtr GetCurrentBufferID()
         {
-            return Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0).ToInt32();
+            return Win32.SendMessage(nppData._nppHandle, NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0);
         }
 
         private string GetScintillaText(IntPtr scintillaHnd)
@@ -490,34 +521,25 @@ namespace NppDB
 
             int codePage = Win32.SendMessage(scintillaHnd, SciMsg.SCI_GETCODEPAGE, 0, 0).ToInt32();
 
-            List<byte> chars = new List<byte>();
-
-            IntPtr ptrChars = Marshal.AllocHGlobal(len);
-
-            Win32.SendMessage(scintillaHnd, SciMsg.SCI_GETSELTEXT, 0, ptrChars);
-            int offset = 0;
-            byte b = 0;
+            if (len <= 0) return "";
+            byte[] chars;
+            IntPtr ptrChars = Marshal.AllocHGlobal(checked(len + 1));
             try
             {
-                while ((b = Marshal.ReadByte(ptrChars, offset++)) != 0)
-                {
-                    chars.Add(b);
-                }
+                Win32.SendMessage(scintillaHnd, SciMsg.SCI_GETSELTEXT, 0, ptrChars);
+                Marshal.WriteByte(ptrChars, len, 0);
+                int count = 0;
+                while (count < len && Marshal.ReadByte(ptrChars, count) != 0) count++;
+                chars = new byte[count];
+                Marshal.Copy(ptrChars, chars, 0, count);
             }
-            catch (Exception ex)
-            {
-                throw new ApplicationException("SCI_GETSELTEXT", ex);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(ptrChars);
-            }
+            finally { Marshal.FreeHGlobal(ptrChars); }
 
             string text = "";
 
             try
             {
-                text = Encoding.GetEncoding(codePage).GetString(chars.ToArray());
+                text = Encoding.GetEncoding(codePage).GetString(chars);
             }
             catch (ArgumentOutOfRangeException)
             {
@@ -571,7 +593,7 @@ namespace NppDB
                 switch (type)
                 {
                     case NppDBCommandType.ActivateBuffer://id
-                        ActivateBufferID((int)parameters[0]);
+                        ActivateBufferID((IntPtr)parameters[0]);
                         break;
                     case NppDBCommandType.AppendToCurrentView:// text
                         AppendToScintillaText(GetCurrentScintilla(), (string)parameters[0]);
@@ -580,9 +602,9 @@ namespace NppDB
                         NewFile();
                         break;
                     case NppDBCommandType.CreateResultView://id, IDBConnect 
-                        return AddSQLResult((int)parameters[0], (IDBConnect)parameters[1],(ISQLExecutor) parameters[2] );
+                        return AddSQLResult((IntPtr)parameters[0], (IDBConnect)parameters[1],(ISQLExecutor) parameters[2] );
                     case NppDBCommandType.ExecuteSQL://id, text 
-                        ExecuteSQL((int)parameters[0], (string)parameters[1]);
+                        ExecuteSQL((IntPtr)parameters[0], (string)parameters[1]);
                         break;
                     case NppDBCommandType.GetActivatedBufferID:
                         return GetCurrentBufferID();

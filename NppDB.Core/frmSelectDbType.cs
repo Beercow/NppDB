@@ -16,6 +16,7 @@ namespace NppDB.Core
         public frmSelectDbType()
         {
             InitializeComponent();
+            NppDB.Comm.PluginTheme.Register(this);
         }
 
         private void frmSelectDbType_Load(object sender, EventArgs e)

@@ -57,38 +57,34 @@ namespace NppDB
         public FuncItems()
         {
             _funcItems = new List<FuncItem>();
-            _sizeFuncItem = Marshal.SizeOf(typeof(FuncItem));
+            // WCHAR[64], callback, int command ID, bool plus padding, shortcut pointer.
+            _sizeFuncItem = 128 + IntPtr.Size * 2 + 8;
             _shortCutKeys = new List<IntPtr>();
         }
 
-        [DllImport("kernel32")]
-        static extern void RtlMoveMemory(IntPtr Destination, IntPtr Source, int Length);
         public void Add(FuncItem funcItem)
         {
             int oldSize = _funcItems.Count * _sizeFuncItem;
             _funcItems.Add(funcItem);
             int newSize = _funcItems.Count * _sizeFuncItem;
-            IntPtr newPointer = Marshal.AllocHGlobal(newSize);
-
-            if (_nativePointer != IntPtr.Zero)
-            {
-                RtlMoveMemory(newPointer, _nativePointer, oldSize);
-                Marshal.FreeHGlobal(_nativePointer);
-            }
-            IntPtr ptrPosNewItem = (IntPtr)((int)newPointer + oldSize);
+            IntPtr newPointer = _nativePointer == IntPtr.Zero
+                ? Marshal.AllocHGlobal(newSize)
+                : Marshal.ReAllocHGlobal(_nativePointer, new IntPtr(newSize));
+            IntPtr ptrPosNewItem = IntPtr.Add(newPointer, oldSize);
             byte[] aB = Encoding.Unicode.GetBytes(funcItem._itemName + "\0");
             Marshal.Copy(aB, 0, ptrPosNewItem, aB.Length);
-            ptrPosNewItem = (IntPtr)((int)ptrPosNewItem + 128);
+            ptrPosNewItem = IntPtr.Add(ptrPosNewItem, 128);
             IntPtr p = (funcItem._pFunc != null) ? Marshal.GetFunctionPointerForDelegate(funcItem._pFunc) : IntPtr.Zero;
             Marshal.WriteIntPtr(ptrPosNewItem, p);
-            ptrPosNewItem = (IntPtr)((int)ptrPosNewItem + IntPtr.Size);
+            ptrPosNewItem = IntPtr.Add(ptrPosNewItem, IntPtr.Size);
             Marshal.WriteInt32(ptrPosNewItem, funcItem._cmdID);
-            ptrPosNewItem = (IntPtr)((int)ptrPosNewItem + 4);
+            ptrPosNewItem = IntPtr.Add(ptrPosNewItem, 4);
             Marshal.WriteInt32(ptrPosNewItem, Convert.ToInt32(funcItem._init2Check));
-            ptrPosNewItem = (IntPtr)((int)ptrPosNewItem + 4);
+            ptrPosNewItem = IntPtr.Add(ptrPosNewItem, 4);
             if (funcItem._pShKey._key != 0)
             {
                 IntPtr newShortCutKey = Marshal.AllocHGlobal(4);
+                _shortCutKeys.Add(newShortCutKey);
                 Marshal.StructureToPtr(funcItem._pShKey, newShortCutKey, false);
                 Marshal.WriteIntPtr(ptrPosNewItem, newShortCutKey);
             }
@@ -104,15 +100,15 @@ namespace NppDB
             {
                 FuncItem updatedItem = new FuncItem();
                 updatedItem._itemName = _funcItems[i]._itemName;
-                ptrPosItem = (IntPtr)((int)ptrPosItem + 128);
+                ptrPosItem = IntPtr.Add(ptrPosItem, 128);
                 updatedItem._pFunc = _funcItems[i]._pFunc;
-                ptrPosItem = (IntPtr)((int)ptrPosItem + IntPtr.Size);
+                ptrPosItem = IntPtr.Add(ptrPosItem, IntPtr.Size);
                 updatedItem._cmdID = Marshal.ReadInt32(ptrPosItem);
-                ptrPosItem = (IntPtr)((int)ptrPosItem + 4);
+                ptrPosItem = IntPtr.Add(ptrPosItem, 4);
                 updatedItem._init2Check = _funcItems[i]._init2Check;
-                ptrPosItem = (IntPtr)((int)ptrPosItem + 4);
+                ptrPosItem = IntPtr.Add(ptrPosItem, 4);
                 updatedItem._pShKey = _funcItems[i]._pShKey;
-                ptrPosItem = (IntPtr)((int)ptrPosItem + IntPtr.Size);
+                ptrPosItem = IntPtr.Add(ptrPosItem, IntPtr.Size);
 
                 _funcItems[i] = updatedItem;
             }
@@ -167,6 +163,7 @@ namespace NppDB
         DWS_ICONTAB            = 0x00000001,            // Icon for tabs are available
         DWS_ICONBAR            = 0x00000002,            // Icon for icon bar are available (currently not supported)
         DWS_ADDINFO            = 0x00000004,            // Additional information are in use
+        DWS_USEOWNDARKMODE = 0x00000008,
         DWS_PARAMSALL        = (DWS_ICONTAB|DWS_ICONBAR|DWS_ADDINFO),
 
         // default docking values for first call of plugin
@@ -185,7 +182,7 @@ namespace NppDB
         public int dlgID;                // int: a funcItem provides the function pointer to start a dialog. Please parse here these ID
         // user modifications
         public NppTbMsg uMask;                // UINT: mask params: look to above defines
-        public uint hIconTab;            // HICON: icon for tabs
+        public IntPtr hIconTab;            // HICON: icon for tabs
         public string pszAddInfo;        // TCHAR*: for plugin to display additional informations
         // internal data, do not use !!!
         public RECT rcFloat;            // RECT: floating position
@@ -304,6 +301,7 @@ namespace NppDB
         NPPM_SETMENUITEMCHECK = (NPPMSG + 40),
         //void WM_PIMENU_CHECK(UINT    funcItem[X]._cmdID, TRUE/FALSE)
 
+        NPPM_ADDTOOLBARICON_FORDARKMODE = NPPMSG + 101,
         NPPM_ADDTOOLBARICON = (NPPMSG + 41),
         //void WM_ADDTOOLBARICON(UINT funcItem[X]._cmdID, toolbarIcons icon)
             //struct toolbarIcons {
@@ -536,6 +534,9 @@ namespace NppDB
             CURRENT_COLUMN = 9,
 
         // Notification code
+        NPPM_ISDARKMODEENABLED = NPPMSG + 107,
+        NPPM_GETDARKMODECOLORS = NPPMSG + 108,
+        NPPN_DARKMODECHANGED = NPPN_FIRST + 27,
         NPPN_FIRST = 1000,
         NPPN_READY = (NPPN_FIRST + 1), // To notify plugins that all the procedures of launchment of notepad++ are done.
         //scnNotification->nmhdr.code = NPPN_READY;
@@ -1072,6 +1073,7 @@ namespace NppDB
     {
         public IntPtr hToolbarBmp;
         public IntPtr hToolbarIcon;
+        public IntPtr hToolbarIconDarkMode;
     }
     #endregion
 
@@ -1083,7 +1085,7 @@ namespace NppDB
          * hwndFrom is really an environment specific window handle or pointer
          * but most clients of Scintilla.h do not have this type visible. */
         public IntPtr hwndFrom;
-        public uint idFrom;
+        public IntPtr idFrom;
         public uint code;
     }
 
@@ -2059,36 +2061,36 @@ namespace NppDB
     #region " Platform "
     public class Win32
     {
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, WM Msg, uint wParam, int lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, NppMenuCmd lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, IntPtr lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, int lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, out int lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, IntPtr wParam, int lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, ref LangType lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, [MarshalAs(UnmanagedType.LPWStr)] StringBuilder lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, int wParam, [MarshalAs(UnmanagedType.LPWStr)] string lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, IntPtr wParam, [MarshalAs(UnmanagedType.LPWStr)] string lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, NppMsg Msg, IntPtr wParam, [MarshalAs(UnmanagedType.LPWStr)] StringBuilder lParam);
 
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, SciMsg Msg, int wParam, IntPtr lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, SciMsg Msg, int wParam, string lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, SciMsg Msg, int wParam, [MarshalAs(UnmanagedType.LPStr)] StringBuilder lParam);
-        [DllImport("user32")]
+        [DllImport("user32", EntryPoint = "SendMessageW", ExactSpelling = true)]
         public static extern IntPtr SendMessage(IntPtr hWnd, SciMsg Msg, int wParam, int lParam);
 
         public const int MAX_PATH = 260;
@@ -2195,10 +2197,10 @@ namespace NppDB
             for (int i = 0; i < num; i++)
             {
                 IntPtr item = Marshal.AllocHGlobal(stringCapacity);
-                Marshal.WriteIntPtr((IntPtr)((int)_nativeArray + (i * IntPtr.Size)), item);
+                Marshal.WriteIntPtr(IntPtr.Add(_nativeArray, (i * IntPtr.Size)), item);
                 _nativeItems.Add(item);
             }
-            Marshal.WriteIntPtr((IntPtr)((int)_nativeArray + (num * IntPtr.Size)), IntPtr.Zero);
+            Marshal.WriteIntPtr(IntPtr.Add(_nativeArray, (num * IntPtr.Size)), IntPtr.Zero);
         }
         public ClikeStringArray(List<string> lstStrings)
         {
@@ -2207,10 +2209,10 @@ namespace NppDB
             for (int i = 0; i < lstStrings.Count; i++)
             {
                 IntPtr item = Marshal.StringToHGlobalUni(lstStrings[i]);
-                Marshal.WriteIntPtr((IntPtr)((int)_nativeArray + (i * IntPtr.Size)), item);
+                Marshal.WriteIntPtr(IntPtr.Add(_nativeArray, (i * IntPtr.Size)), item);
                 _nativeItems.Add(item);
             }
-            Marshal.WriteIntPtr((IntPtr)((int)_nativeArray + (lstStrings.Count * IntPtr.Size)), IntPtr.Zero);
+            Marshal.WriteIntPtr(IntPtr.Add(_nativeArray, (lstStrings.Count * IntPtr.Size)), IntPtr.Zero);
         }
 
         public IntPtr NativePointer { get { return _nativeArray; } }

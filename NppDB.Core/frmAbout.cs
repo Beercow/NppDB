@@ -17,6 +17,7 @@ namespace NppDB.Core
         public frmAbout()
         {
             InitializeComponent();
+            NppDB.Comm.PluginTheme.Register(this);
         }
 
         private void linkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)

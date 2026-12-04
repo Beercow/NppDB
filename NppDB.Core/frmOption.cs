@@ -16,6 +16,7 @@ namespace NppDB.Core
         public frmOption()
         {
             InitializeComponent();
+            NppDB.Comm.PluginTheme.Register(this);
             Init();
         }
 

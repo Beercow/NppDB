@@ -35,7 +35,7 @@ namespace NppDB.Core
         public void Unregister(IDBConnect dbConnect)
         {
             _dbConnects.Remove(dbConnect);
-            List<int> removeIDs = new List<int>();
+            List<IntPtr> removeIDs = new List<IntPtr>();
             foreach (var result in SQLResultManager.Instance.GetSQLResults(dbConnect)) removeIDs.Add(SQLResultManager.Instance.GetID(result));
             removeIDs.ForEach(x=> SQLResultManager.Instance.Remove(x));
         }
@@ -132,7 +132,7 @@ namespace NppDB.Core
         private List<DatabaseType> _dbTypes = new List<DatabaseType>();
         private void LoadConnectTypes()
         {
-            string dir = Path.GetDirectoryName(Uri.UnescapeDataString(new Uri(System.Reflection.Assembly.GetExecutingAssembly().CodeBase).LocalPath));
+            string dir = Path.GetDirectoryName(typeof(DBServerManager).Assembly.Location);
             foreach( var filePath in Directory.GetFiles(dir,"*.dll"))
             {
 

@@ -18,6 +18,7 @@ namespace NppDB.Core
         public FrmDatabaseExplore()
         {
             InitializeComponent();
+            NppDB.Comm.PluginTheme.Register(this);
             Init();
         }
 
@@ -248,6 +249,7 @@ namespace NppDB.Core
                 menu.Items.Insert(1, new ToolStripSeparator());
             }
 
+            if (menu != null) NppDB.Comm.PluginTheme.Register(menu);
             return menu;
         }
   
