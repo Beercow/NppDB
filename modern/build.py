@@ -30,7 +30,7 @@ def mono_tool(name):
     return [name]
 
 projects = [root / name for name in ("NppDB.Comm", "NppDB.Core", "NppDB.Plugin")]
-projects += [root / "modern/providers" / name for name in ("MSSQL", "SQLite")]
+projects += [root / "modern/providers" / name for name in ("MSSQL", "SQLite", "AccessPostgres")]
 ns = {"m": "http://schemas.microsoft.com/developer/msbuild/2003"}
 for folder in projects:
     project = ET.parse(next(folder.glob("*.csproj")))
@@ -49,6 +49,10 @@ for folder in projects:
     with tempfile.TemporaryDirectory() as tmp:
         for item in project.findall(".//m:EmbeddedResource", ns):
             path = Path(item.get("Include").replace("\\", "/"))
+            if path.suffix != ".resx":
+                name = item.findtext("m:LogicalName", namespaces=ns)
+                command.append("-resource:" + str(folder/path) + "," + name)
+                continue
             name = namespace + "." + ".".join(path.with_suffix(".resources").parts)
             dest = Path(tmp) / name
             subprocess.run(mono_tool("resgen") + ["/useSourcePath", str(folder/path), str(dest)], check=True)
